@@ -2,11 +2,15 @@
 // CI, wait for a manual merge, then open a release PR into the release base,
 // wait for that merge, tag it, and cut a GitHub release.
 //
-// Two shapes of workflow, both driven by which branch you start from:
+// Shapes of workflow, driven by which branch you start from and what
+// `releaseBase` is:
 //   • Feature time:   bump on `dev`        → merge to upstream/dev,
 //                     then release PR upstream/dev → upstream/staging.
 //   • Feature freeze: bump on `prestaging` → merge to upstream/prestaging,
 //                     then release PR upstream/prestaging → upstream/staging.
+//   • Tag in place:   `releaseBase` == the branch you bump on (e.g. release on
+//                     `dev` with --release-base dev). There is nothing to
+//                     promote, so the version-bump merge is tagged directly.
 //
 // Resumable: progress is checkpointed after each step. If the run exits
 // mid-flight (a merge-wait timeout, a dropped laptop lid), rerun with
@@ -215,14 +219,19 @@ export async function release(config, flags, positionals) {
   }
 
   if (!reached('bump-merged')) {
-    await waitForMerge(ctx, state.bumpPr.number, state.bumpPr.url)
+    state.bumpMergeCommit = await waitForMerge(ctx, state.bumpPr.number, state.bumpPr.url)
     complete('bump-merged')
   }
 
   // ── Release PR (upstream/branch → upstream/releaseBase) ────────────────────
-  if (branch === cfg.releaseBase) {
+  // When the source branch already IS the release base, the version-bump merge
+  // is the release: there is nothing to promote, so we tag that merge commit
+  // instead of a release-PR merge commit.
+  const promoting = branch !== cfg.releaseBase
+  if (!promoting) {
     warn(
-      `Current branch is '${cfg.releaseBase}' — skipping release PR (nothing to release into itself).`
+      `Current branch is '${cfg.releaseBase}' — no release PR needed; ` +
+        `tagging the version-bump merge instead.`
     )
   } else {
     if (!reached('release-pr')) {
@@ -256,41 +265,49 @@ export async function release(config, flags, positionals) {
       state.mergeCommit = await waitForMerge(ctx, state.releasePr.number, state.releasePr.url)
       complete('release-merged')
     }
+  }
 
-    // ── Tag the release on the merge commit ──────────────────────────────────
-    if (cfg.tag && !reached('tagged')) {
-      blank()
-      info(`Tagging release ${c.bold(fullTag)} on ${cfg.upstreamRemote}...`)
-      git(['fetch', cfg.upstreamRemote], { cwd: root })
-
-      if (remoteHasTag(cfg.upstreamRemote, fullTag, root)) {
-        warn(`Tag '${fullTag}' already exists on ${cfg.upstreamRemote} — skipping.`)
-      } else {
-        // Force in case a stale local tag (from `npm version`) points at a
-        // different commit than the merge commit we actually want to tag.
-        git(['tag', '-f', fullTag, state.mergeCommit], { cwd: root })
-        git(['push', cfg.upstreamRemote, fullTag], { cwd: root })
-        success(`Tag '${fullTag}' pushed to ${cfg.upstreamRemote}.`)
-      }
-      complete('tagged')
+  // ── Tag the release on the merge commit ────────────────────────────────────
+  if (cfg.tag && !reached('tagged')) {
+    const releaseCommit = promoting ? state.mergeCommit : state.bumpMergeCommit
+    if (!releaseCommit) {
+      fail(
+        `Could not determine the merge commit to tag. Tag ${fullTag} by hand, ` +
+          `or rerun with --no-tag.`
+      )
     }
 
-    // ── GitHub release ───────────────────────────────────────────────────────
-    if (cfg.githubRelease && !reached('released')) {
-      const exists =
-        gh(['release', 'view', fullTag, '--repo', cfg.upstreamRepo], { cwd: root }).status === 0
-      if (exists) {
-        warn(`GitHub release '${fullTag}' already exists — skipping.`)
-      } else {
-        const res = gh(
-          ['release', 'create', fullTag, '--repo', cfg.upstreamRepo, '--generate-notes'],
-          { cwd: root }
-        )
-        if (res.status !== 0) fail(`Failed to create release:\n${res.stderr}`)
-        success(`Release created: ${c.bold(res.stdout)}`)
-      }
-      complete('released')
+    blank()
+    info(`Tagging release ${c.bold(fullTag)} on ${cfg.upstreamRemote}...`)
+    git(['fetch', cfg.upstreamRemote], { cwd: root })
+
+    if (remoteHasTag(cfg.upstreamRemote, fullTag, root)) {
+      warn(`Tag '${fullTag}' already exists on ${cfg.upstreamRemote} — skipping.`)
+    } else {
+      // Force in case a stale local tag (from `npm version`) points at a
+      // different commit than the merge commit we actually want to tag.
+      git(['tag', '-f', fullTag, releaseCommit], { cwd: root })
+      git(['push', cfg.upstreamRemote, fullTag], { cwd: root })
+      success(`Tag '${fullTag}' pushed to ${cfg.upstreamRemote}.`)
     }
+    complete('tagged')
+  }
+
+  // ── GitHub release ─────────────────────────────────────────────────────────
+  if (cfg.githubRelease && !reached('released')) {
+    const exists =
+      gh(['release', 'view', fullTag, '--repo', cfg.upstreamRepo], { cwd: root }).status === 0
+    if (exists) {
+      warn(`GitHub release '${fullTag}' already exists — skipping.`)
+    } else {
+      const res = gh(
+        ['release', 'create', fullTag, '--repo', cfg.upstreamRepo, '--generate-notes'],
+        { cwd: root }
+      )
+      if (res.status !== 0) fail(`Failed to create release:\n${res.stderr}`)
+      success(`Release created: ${c.bold(res.stdout)}`)
+    }
+    complete('released')
   }
 
   complete('done')

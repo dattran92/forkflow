@@ -145,17 +145,42 @@ npx forkflow release --abort
 
 Merges are deliberately manual. Everything else is not.
 
-### The two workflows
+### The workflows
 
-Which one you get depends only on the branch you start from:
+Which one you get depends on the branch you start from and where `releaseBase`
+points:
 
 | Branch | Bump PR | Release PR |
 |---|---|---|
 | `dev` (feature time) | `dev → upstream/dev` | `upstream/dev → upstream/staging` |
 | `prestaging` (freeze) | `prestaging → upstream/prestaging` | `upstream/prestaging → upstream/staging` |
+| `dev`, `--release-base dev` | `dev → upstream/dev` | *(none — tag in place)* |
 
-Starting from the release base itself skips step 4 — there is nothing to release
-into itself.
+Starting from the release base itself skips step 4: there is nothing to promote,
+so steps 5–6 tag the **version-bump** merge commit instead. That is the shape to
+use when a branch is released on its own line — bump and tag on `dev` during
+development, bump and tag on `staging` during freeze, with no `dev → staging`
+merge in between:
+
+```bash
+# forkflow.config.js → release.sourceBranches: ['dev', 'staging']
+npx forkflow release patch --release-base dev      # on dev
+npx forkflow release patch --release-base staging  # on staging
+```
+
+Whatever `releaseBase` is in the config file becomes the silent default, so
+forgetting the flag opens a promotion PR you did not want. When the base is
+always the branch you are on, derive it instead of remembering it:
+
+```json
+{
+  "scripts": {
+    "release": "forkflow release --release-base $(git branch --show-current)"
+  }
+}
+```
+
+`npm run release patch` is then correct on either branch.
 
 To release from any branch, pass `--source-branches '*'`. A blank value
 deliberately does *not* disable the check: a CI variable that happens to be
