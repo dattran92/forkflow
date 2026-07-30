@@ -1,0 +1,58 @@
+{
+  "name": "forkflow",
+  "version": "0.1.0",
+  "description": "Fork-based release automation and shared frontend scripts, runnable with npx",
+  "keywords": [
+    "release",
+    "version-bump",
+    "fork",
+    "upstream",
+    "github",
+    "gh-cli",
+    "storybook",
+    "visual-regression",
+    "dependency-age"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "bin": {
+    "forkflow": "bin/forkflow.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "forkflow.config.example.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "peerDependencies": {
+    "pixelmatch": ">=6",
+    "playwright": ">=1.40",
+    "pngjs": ">=7"
+  },
+  "peerDependenciesMeta": {
+    "pixelmatch": {
+      "optional": true
+    },
+    "playwright": {
+      "optional": true
+    },
+    "pngjs": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dattran92/forkflow.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dattran92/forkflow/issues"
+  },
+  "homepage": "https://github.com/dattran92/forkflow#readme"
+}
