@@ -145,6 +145,10 @@ npx forkflow release --abort
 
 Merges are deliberately manual. Everything else is not.
 
+The CI poll watches the PR's state alongside its checks, so a merged (or closed)
+PR ends the wait immediately. Repos with no CI at all rely on that: no check ever
+appears, so merging the PR is what moves the release forward.
+
 ### The workflows
 
 Which one you get depends on the branch you start from and where `releaseBase`

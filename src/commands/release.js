@@ -348,27 +348,63 @@ function findOpenPr({ cfg, root }, head, base) {
   return null
 }
 
-/** Poll a PR's CI checks until they all pass. Exits on failure or timeout. */
-async function pollCi({ cfg, root }, prNumber, prUrl) {
+/**
+ * Poll a PR's CI checks until they all pass. Exits on failure or timeout.
+ *
+ * The PR's own state is polled alongside the checks: a merged (or closed) PR
+ * ends the wait, since there is no longer a gate to wait for. That is what a
+ * repo with no CI at all relies on — no check ever appears, so the merge is the
+ * only signal that the step is done.
+ */
+async function pollCi(ctx, prNumber, prUrl) {
+  const { cfg } = ctx
   blank()
   const timeoutMin = (cfg.ciMaxAttempts * cfg.ciPollIntervalMs) / 60_000
   info(`Polling CI checks every ${cfg.ciPollIntervalMs / 1000}s (timeout ${timeoutMin}m)...`)
 
+  let sawChecks = false
+
   for (let attempt = 0; attempt < cfg.ciMaxAttempts; attempt++) {
     const elapsed = attempt * (cfg.ciPollIntervalMs / 1000)
-    const checks = ghJson(
-      ['pr', 'checks', prNumber, '--repo', cfg.upstreamRepo, '--json', 'name,state,bucket'],
-      [],
-      { cwd: root }
-    )
-    const list = Array.isArray(checks) ? checks : []
 
-    if (list.length === 0) {
+    // The PR can settle out from under us: an admin merge, or a maintainer who
+    // merged without waiting. Either way the CI gate is moot.
+    const { state } = prStatus(ctx, prNumber)
+    if (state === 'MERGED') {
+      blank()
+      success('PR is already merged — skipping the CI wait.')
+      console.log(`  ${c.bold(prUrl)}`)
+      return
+    }
+    if (state === 'CLOSED') {
+      blank()
+      error('PR was closed without merging. Aborting.')
+      console.log(`  ${c.bold(prUrl)}`)
+      process.exit(1)
+    }
+
+    const result = fetchChecks(ctx, prNumber)
+
+    if (result.status === 'error') {
+      // A transient gh/network failure — keep waiting rather than mistaking it
+      // for a repo without CI.
+      process.stdout.write(
+        `  [${String(elapsed).padStart(3)}s] Could not read checks: ${result.message}\n`
+      )
+      await sleep(cfg.ciPollIntervalMs)
+      continue
+    }
+
+    if (result.status === 'none') {
+      // No checks on the head commit — either CI has not registered yet, or the
+      // repo has none. Both just mean "keep watching the PR".
       process.stdout.write(`  [${String(elapsed).padStart(3)}s] Waiting for checks to appear...\n`)
       await sleep(cfg.ciPollIntervalMs)
       continue
     }
 
+    sawChecks = true
+    const list = result.checks
     const running = list.filter((ch) => ch.bucket === 'pending')
     const failed = list.filter((ch) => ch.bucket === 'fail')
 
@@ -397,16 +433,74 @@ async function pollCi({ cfg, root }, prNumber, prUrl) {
   }
 
   blank()
+  if (!sawChecks) {
+    // Nothing ever reported a check, so there is no CI gate to time out on.
+    // Fall through to the merge wait instead of failing the release.
+    warn(`No CI checks reported after ${timeoutMin}m — continuing without a CI gate.`)
+    console.log(`  ${c.bold(`PR: ${prUrl}`)}`)
+    return
+  }
+
   warn(`Timed out waiting for CI checks (${timeoutMin}m).`)
   console.log(`  ${c.bold(`PR: ${prUrl}`)}`)
   process.exit(1)
+}
+
+/** A PR's current state and, once merged, its merge commit oid. */
+function prStatus({ cfg, root }, prNumber) {
+  const data = ghJson(
+    ['pr', 'view', prNumber, '--repo', cfg.upstreamRepo, '--json', 'state,mergeCommit'],
+    {},
+    { cwd: root }
+  )
+  return { state: data?.state ?? 'UNKNOWN', mergeCommit: data?.mergeCommit?.oid ?? null }
+}
+
+/** Read a PR's checks. See `classifyChecks` for why this isn't just ghJson. */
+function fetchChecks({ cfg, root }, prNumber) {
+  return classifyChecks(
+    gh(['pr', 'checks', prNumber, '--repo', cfg.upstreamRepo, '--json', 'name,state,bucket'], {
+      cwd: root,
+    })
+  )
+}
+
+/**
+ * Classify a `gh pr checks --json` result into 'ok' (checks exist), 'none' (the
+ * PR has no checks at all) or 'error' (gh failed for some other reason).
+ *
+ * With `--json`, gh exits 0 even when checks are failing or pending — the one
+ * non-zero case that matters here is a head commit with no checks, where gh
+ * prints "no checks reported on the 'x' branch" instead of JSON. Reading that
+ * through `ghJson`'s empty-array fallback makes a repo with no CI look
+ * identical to a repo whose CI simply hasn't started yet.
+ */
+export function classifyChecks(res) {
+  if (res.status === 0) {
+    try {
+      const parsed = JSON.parse(res.stdout || 'null')
+      if (Array.isArray(parsed)) {
+        return parsed.length > 0
+          ? { status: 'ok', checks: parsed }
+          : { status: 'none', checks: [] }
+      }
+    } catch {
+      // fall through to the error case
+    }
+    return { status: 'error', checks: [], message: `unexpected gh output: ${res.stdout}` }
+  }
+
+  const message = [res.stderr, res.stdout].filter(Boolean).join('\n').trim()
+  if (/no checks reported/i.test(message)) return { status: 'none', checks: [] }
+  return { status: 'error', checks: [], message: message || `gh exited ${res.status}` }
 }
 
 /**
  * Poll a PR until it is merged manually; returns the merge commit oid.
  * Exits if the PR is closed without merging, or on timeout.
  */
-async function waitForMerge({ cfg, root }, prNumber, prUrl) {
+async function waitForMerge(ctx, prNumber, prUrl) {
+  const { cfg } = ctx
   blank()
   const timeoutMin = (cfg.mergeMaxAttempts * cfg.mergePollIntervalMs) / 60_000
   info(
@@ -416,19 +510,14 @@ async function waitForMerge({ cfg, root }, prNumber, prUrl) {
 
   for (let attempt = 0; attempt < cfg.mergeMaxAttempts; attempt++) {
     const elapsed = attempt * (cfg.mergePollIntervalMs / 1000)
-    const data = ghJson(
-      ['pr', 'view', prNumber, '--repo', cfg.upstreamRepo, '--json', 'state,mergeCommit'],
-      {},
-      { cwd: root }
-    )
-    const state = data?.state ?? 'UNKNOWN'
+    const { state, mergeCommit } = prStatus(ctx, prNumber)
 
     process.stdout.write(`  [${String(elapsed).padStart(4)}s] PR state: ${state}\n`)
 
     if (state === 'MERGED') {
       blank()
       success('PR merged!')
-      return data?.mergeCommit?.oid ?? null
+      return mergeCommit
     }
 
     if (state === 'CLOSED') {
