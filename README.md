@@ -1,5 +1,7 @@
 # forkflow
 
+[![npm](https://img.shields.io/npm/v/forkflow.svg)](https://www.npmjs.com/package/forkflow)
+
 Fork-based release automation and shared frontend scripts, runnable with `npx`.
 
 ```bash
@@ -54,6 +56,8 @@ npm i -D forkflow
 ```
 
 Requires Node ≥ 18.17 and the [GitHub CLI](https://cli.github.com) (`gh auth login`).
+
+Published on npm: [npmjs.com/package/forkflow](https://www.npmjs.com/package/forkflow)
 
 ---
 
