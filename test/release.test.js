@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyChecks } from '../src/commands/release.js'
+import { classifyChecks, releasePrTitle } from '../src/commands/release.js'
 
 // `gh pr checks --json` exits 0 whatever the checks say — pass, fail, or
 // pending. Its one non-zero case is a head commit with no checks at all.
@@ -46,4 +46,13 @@ test('other gh failures are errors, not missing checks', () => {
 
 test('unparseable stdout on a zero exit is an error', () => {
   assert.equal(classifyChecks({ status: 0, stdout: 'not json', stderr: '' }).status, 'error')
+})
+
+test('release PR title is the bare tag without a release version', () => {
+  assert.equal(releasePrTitle('v1.5.6', null), 'v1.5.6')
+  assert.equal(releasePrTitle('v1.5.6', '  '), 'v1.5.6')
+})
+
+test('release PR title appends the release version in parentheses', () => {
+  assert.equal(releasePrTitle('v1.5.6', 'Sprint 42'), 'v1.5.6 (Sprint 42)')
 })

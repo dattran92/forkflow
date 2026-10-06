@@ -120,6 +120,7 @@ set — useful when a bare name would collide with something else in CI.
 | `RELEASE_BASE` | `staging` | Branch release PRs target |
 | `SOURCE_BRANCHES` | `dev,prestaging` | Comma-separated; `*` allows any branch |
 | `TAG_PREFIX` | `v` | Prefix for the release tag |
+| `RELEASE_VERSION` | — | Label for the release PR title: `v1.5.6 (label)` |
 | `CI_MAX_ATTEMPTS` | `20` | CI poll attempts (× 30s) |
 | `MERGE_MAX_ATTEMPTS` | `120` | Merge poll attempts (× 30s) |
 | `MIN_AGE_DAYS` | `15` | `check-deps` threshold |
@@ -148,6 +149,10 @@ npx forkflow release --abort
 6. **Release** — creates a GitHub release with generated notes.
 
 Merges are deliberately manual. Everything else is not.
+
+The release PR is titled with the tag (`v1.5.6`). Pass `--release-version` to
+label it — `npx forkflow release patch --release-version "Sprint 42"` opens
+`v1.5.6 (Sprint 42)`. The label is checkpointed, so `--resume` keeps it.
 
 The CI poll watches the PR's state alongside its checks, so a merged (or closed)
 PR ends the wait immediately. Repos with no CI at all rely on that: no check ever

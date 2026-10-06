@@ -40,6 +40,8 @@ export const DEFAULTS = {
     releaseBase: 'staging',
     // Branches a release may be started from. Empty array = allow any branch.
     sourceBranches: ['dev', 'prestaging'],
+    // Optional label appended to the release PR title: `v1.5.6 (label)`.
+    releaseVersion: null,
     tagPrefix: 'v',
     bumpMessage: 'chore: bump version to v%s',
     stateFile: '.release-state.json',
@@ -184,6 +186,14 @@ export async function loadConfig(root, flags = {}) {
       f.release.bumpMessage,
       d.release.bumpMessage
     ),
+    // A per-release label (e.g. a sprint or marketing name) appended to the
+    // release PR title: `v1.5.6 (label)`. Flag/env only — a value in the
+    // config file would go stale after one release.
+    // A bare `--release-version` with no value parses as `true` — ignore it.
+    releaseVersion:
+      [flags.releaseVersion, env('RELEASE_VERSION')].find(
+        (v) => typeof v === 'string' && v.trim()
+      ) ?? null,
     stateFile: pick(
       flags.stateFile,
       env('STATE_FILE'),

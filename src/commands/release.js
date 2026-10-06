@@ -74,6 +74,7 @@ ${c.bold('Options')}
   --release-base <branch>   Branch release PRs target      (default: staging)
   --source-branches <list>  Comma-separated allowed branches ('*' = any)
   --tag-prefix <prefix>     Tag prefix                     (default: v)
+  --release-version <name>  Label for the release PR title: 'v1.5.6 (name)'
   --no-tag                  Skip tagging after the release merge
   --no-github-release       Skip creating the GitHub release
   --ci-max-attempts <n>     CI poll attempts               (default: 20)
@@ -81,11 +82,17 @@ ${c.bold('Options')}
 
 ${c.bold('Environment')}
   UPSTREAM_REMOTE, UPSTREAM_ORIGIN, UPSTREAM_REPO, FORK_USER, RELEASE_BASE,
-  SOURCE_BRANCHES, TAG_PREFIX, CI_MAX_ATTEMPTS, MERGE_MAX_ATTEMPTS
+  SOURCE_BRANCHES, TAG_PREFIX, RELEASE_VERSION, CI_MAX_ATTEMPTS, MERGE_MAX_ATTEMPTS
   (each also accepted with a FORKFLOW_ prefix, which takes precedence)
 `
 
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms))
+
+/** Release PR title: the tag, plus the release-version label when one is set. */
+export function releasePrTitle(fullTag, releaseVersion) {
+  const label = releaseVersion?.trim()
+  return label ? `${fullTag} (${label})` : fullTag
+}
 
 export async function release(config, flags, positionals) {
   const cfg = config.release
@@ -139,6 +146,9 @@ export async function release(config, flags, positionals) {
     store.clear() // drop stale state from a previous, unrelated run
     state = { step: 'start', bumpType }
   }
+
+  // A label passed on resume wins; otherwise keep the one the run started with.
+  if (cfg.releaseVersion) state.releaseVersion = cfg.releaseVersion
 
   const reached = (step) => STEPS.indexOf(state.step) >= STEPS.indexOf(step)
   const complete = (step) => {
@@ -243,11 +253,17 @@ export async function release(config, flags, positionals) {
         state.releasePr = existing
         warn(`Release PR already open — reusing: ${c.bold(existing.url)}`)
       } else {
-        const body = ['## Release', '', `- **Version:** ${fullTag}`, `- **Source:** ${branch}`].join('\n')
+        const body = [
+          '## Release',
+          '',
+          `- **Version:** ${fullTag}`,
+          ...(state.releaseVersion ? [`- **Release version:** ${state.releaseVersion}`] : []),
+          `- **Source:** ${branch}`,
+        ].join('\n')
         state.releasePr = createPr(ctx, {
           base: cfg.releaseBase,
           head: branch,
-          title: fullTag,
+          title: releasePrTitle(fullTag, state.releaseVersion),
           body,
         })
         success(`Release PR created: ${c.bold(state.releasePr.url)}`)
