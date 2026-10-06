@@ -1,6 +1,6 @@
 {
   "name": "forkflow",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Fork-based release automation and shared frontend scripts, runnable with npx",
   "keywords": [
     "release",
